@@ -1,0 +1,81 @@
+name: Qualify public Homebrew RC2 on AMD64
+
+on:
+  push:
+    branches:
+      - codex/qualify-homebrew-rc2-amd64
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  qualify:
+    name: Homebrew RC2 (${{ matrix.target }})
+    if: >-
+      github.repository == 'benabot/homebrew-clisati-rc' &&
+      github.repository_id == '1497701939' &&
+      github.event.created && !github.event.deleted
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15-intel
+            target: darwin_amd64
+            archive-sha256: 46a01b3bce5be1b17005c2cae697b55d4a46c19377bdd22c4131694f46b2d1fa
+          - runner: ubuntu-24.04
+            target: linux_amd64
+            archive-sha256: 2d86e96c42cd6bbd375ebf66075e129486c8dc9a311724f70301aa5a02e2c6b2
+    env:
+      CLISATI_SHA: 6139de00920f6e5a03ba39ddb8b5d50b281993c3
+
+    steps:
+      - name: Check out the candidate-tap qualification
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check out the RC2 verification scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: benabot/clisati
+          ref: ${{ env.CLISATI_SHA }}
+          path: clisati-source
+          persist-credentials: false
+
+      - name: Set up Go for binary metadata inspection
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.27.5'
+          cache: false
+          token: ''
+
+      - name: Provide strace on Ubuntu if needed
+        if: runner.os == 'Linux'
+        run: |
+          if ! command -v strace >/dev/null; then
+            sudo -n apt-get update
+            sudo -n apt-get install -y --no-install-recommends strace
+          fi
+
+      - name: Qualify the public tap
+        id: qualification
+        env:
+          TARGET: ${{ matrix.target }}
+          ARCHIVE_SHA256: ${{ matrix.archive-sha256 }}
+        run: |
+          bash qualification/homebrew-rc2.sh 2>&1 | tee "$RUNNER_TEMP/qualification.log"
+
+      - name: Keep the qualification log
+        if: always() && steps.qualification.outcome != 'skipped'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: homebrew-rc2-${{ matrix.target }}-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/qualification.log
+          if-no-files-found: error
+          retention-days: 7
